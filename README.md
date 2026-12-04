@@ -29,6 +29,10 @@ npm start
 
 Then open http://localhost:8080. JS AI needs a Gemini API key in `.env`; everything else works without one.
 
+## How I built it
+
+I decided what JS OS should be and do. Most of the code was written by Claude, Anthropic's AI model, under my direction.
+
 ## Credits
 
 Video playback uses [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0) and [yt-dlp](https://github.com/yt-dlp/yt-dlp). JS AI uses Google's Gemini API.
