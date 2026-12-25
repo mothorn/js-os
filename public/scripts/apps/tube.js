@@ -1,4 +1,4 @@
-// ─── JSTube: YouTube search with a built-in player ───
+// ─── JS Tube: YouTube search with a built-in player ───
 // Videos play in a real <video> element fed by the server's HLS relay (hls.js, or Safari's own HLS support).
 // Whenever that is off or fails (Vercel, a live stream, a blocked video) the YouTube embed takes over.
 
@@ -13,13 +13,15 @@ class JSTubeApp extends BaseApp {
             form: $('jstube-search-form'), input: $('jstube-search'), status: $('jstube-status'),
         };
         this._iframe = null;
-        this._native = null;        // { el, hls } while the built-in player is up
+        this._native = null;        // the built-in player while it is up (see _playNative)
         this._current = null;       // the video being played
         this._playSeq = 0;          // bumps on every play/stop so a slow start cannot resurrect an old video
         this._playerMode = null;    // 'native' | 'embed', asked from the server once
         this._hlsLoading = null;
+        this._bandwidth = 0;        // bits per second, as the last video measured it
         this._searchSeq = 0;
-        this._controller = null;
+        this._controller = null;    // cancels the search on its way
+        this._opening = null;       // cancels the video being opened
         this._resultCount = 0;
         const submit = () => {
             const query = this.els.input.value.trim();
@@ -46,10 +48,9 @@ class JSTubeApp extends BaseApp {
         this._setPlaceholder('Searching for "' + query + '"…', 'jstube-loading');
         this.showResults();
         try {
-            const res = await fetch('/api/search?q=' + encodeURIComponent(query), { signal: controller.signal });
-            const data = await res.json().catch(() => ({}));
+            const { ok, status, data } = await fetchJson('/api/search?q=' + encodeURIComponent(query), { timeoutMs: JSTubeApp.SEARCH_TIMEOUT_MS, controller });
             if (seq !== this._searchSeq) return;   // a newer search replaced this one
-            if (!res.ok || (data && data.error)) throw new Error((data && data.error) || 'Search failed (HTTP ' + res.status + ')');
+            if (!ok || (data && data.error)) throw new Error((data && data.error) || 'the server answered HTTP ' + status);
             if (!Array.isArray(data) || !data.length) {
                 this._resultCount = 0;
                 this._setPlaceholder('No results found');
@@ -131,9 +132,9 @@ class JSTubeApp extends BaseApp {
     async _getPlayerMode() {
         if (this._playerMode) return this._playerMode;
         try {
-            const res = await fetch('/api/tube/player', { cache: 'no-store' });
-            const data = await res.json();
-            if (!res.ok || (data.mode !== 'native' && data.mode !== 'embed')) return 'embed';   // a hiccup; ask again next time
+            const { ok, data } = await fetchJson('/api/tube/player', { timeoutMs: JSTubeApp.MODE_TIMEOUT_MS });
+            // A hiccup, or a server that is still fetching its player: use the YouTube one and ask again next time.
+            if (!ok || !data || data.preparing || (data.mode !== 'native' && data.mode !== 'embed')) return 'embed';
             this._playerMode = data.mode;
         } catch { return 'embed'; }
         log.info('JSTUBE', 'Player mode:', this._playerMode);
@@ -145,10 +146,12 @@ class JSTubeApp extends BaseApp {
         if (this._hlsLoading) return this._hlsLoading;
         this._hlsLoading = new Promise((resolve) => {
             const script = document.createElement('script');
-            script.src = 'js/vendor/hls.min.js';
+            script.src = 'scripts/vendor/hls.min.js';
             script.async = true;
-            script.onload = () => resolve(Boolean(window.Hls));
-            script.onerror = () => { this._hlsLoading = null; resolve(false); };
+            const failed = () => { this._hlsLoading = null; resolve(false); };
+            const timer = setTimeout(failed, JSTubeApp.LIBRARY_TIMEOUT_MS);
+            script.onload = () => { clearTimeout(timer); resolve(Boolean(window.Hls)); };
+            script.onerror = () => { clearTimeout(timer); failed(); };
             document.head.appendChild(script);
         });
         return this._hlsLoading;
@@ -158,14 +161,15 @@ class JSTubeApp extends BaseApp {
     async _playNative(video, seq) {
         const src = '/api/tube/hls/' + encodeURIComponent(video.videoId) + '/master.m3u8';
         // Ask the server first, so a video it cannot relay (live, blocked, YouTube said no) falls back cleanly.
+        const opening = this._opening = new AbortController();
         try {
-            const res = await fetch(src, { cache: 'no-store' });
-            if (res.body) res.body.cancel().catch(() => {});
-            if (!res.ok) {
-                log.warn('JSTUBE', 'Built-in player unavailable for this video: HTTP ' + res.status);
+            const { ok, status } = await fetchJson(src, { timeoutMs: JSTubeApp.OPEN_TIMEOUT_MS, controller: opening });
+            if (!ok) {
+                log.warn('JSTUBE', 'Built-in player unavailable for this video: HTTP ' + status);
                 return false;
             }
         } catch (err) { log.warn('JSTUBE', 'Built-in player request failed:', err.message); return false; }
+        finally { if (this._opening === opening) this._opening = null; }
         if (seq !== this._playSeq) return true;
 
         const el = document.createElement('video');
@@ -177,7 +181,7 @@ class JSTubeApp extends BaseApp {
         el.preload = 'auto';
         el.setAttribute('aria-label', video.title || 'Video');
         this.els.playerContainer.replaceChildren(el);
-        const native = { el, hls: null, settle: null, started: false };
+        const native = { el, hls: null, settle: null, started: false, recovered: false, timeouts: 0, waiting: null, lastTry: false };
         this._native = native;
         // After the async start-up the click's permission to play sound may have lapsed (iOS especially):
         // the controls stay visible, so tell the person to press play instead of claiming it is playing.
@@ -191,8 +195,7 @@ class JSTubeApp extends BaseApp {
         const hlsReady = await this._loadHls();
         if (this._native !== native) return true;   // stopped or replaced while the player library loaded
         if (hlsReady && window.Hls && Hls.isSupported()) {
-            // Start at 720p rather than hls.js's cautious default, then let adaptive streaming settle.
-            const hls = new Hls({ enableWorker: true, maxBufferLength: 30, backBufferLength: 60, abrEwmaDefaultEstimate: 1500000 });
+            const hls = new Hls({ enableWorker: true, maxBufferLength: 30, backBufferLength: 60, abrEwmaDefaultEstimate: this._bandwidthGuess() });
             native.hls = hls;
             return new Promise((resolve) => {
                 native.settle = resolve;
@@ -204,12 +207,29 @@ class JSTubeApp extends BaseApp {
                     play();
                     resolve(true);
                 });
+                hls.on(Hls.Events.FRAG_LOADED, () => {
+                    native.timeouts = 0;
+                    if (!native.waiting) return;
+                    clearTimeout(native.waiting);
+                    native.waiting = null;
+                    native.lastTry = false;
+                    this.els.status.textContent = 'Playing: ' + (video.title || '');
+                });
                 hls.on(Hls.Events.ERROR, (_, data) => {
-                    if (!data || !data.fatal) return;
+                    if (!data) return;
+                    // While there is another quality to try, hls.js does not give up, however often nothing comes.
+                    const silent = data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && ++native.timeouts >= JSTubeApp.MAX_TIMEOUTS && !native.lastTry;
+                    if (!data.fatal && !silent) return;
                     log.warn('JSTUBE', 'Built-in player error:', data.type, data.details);
                     if (this._native !== native) return resolve(true);
-                    if (native.started) this._fallbackMidPlay(video, seq);
-                    else { this._stopNative(); resolve(false); }
+                    if (!native.started) { resolve(false); this._stopNative(); return; }   // in this order: stopping settles it too
+                    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !native.recovered) {   // hls.js can usually get past one of these
+                        native.recovered = true;
+                        hls.recoverMediaError();
+                        return;
+                    }
+                    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !(data.response && data.response.code)) this._ranDry(native, video, seq);
+                    else this._fallbackMidPlay(video, seq);
                 });
                 hls.loadSource(src);
                 hls.attachMedia(el);
@@ -218,11 +238,13 @@ class JSTubeApp extends BaseApp {
         if (el.canPlayType('application/vnd.apple.mpegurl')) {   // Safari plays HLS on its own
             return new Promise((resolve) => {
                 native.settle = resolve;
-                el.addEventListener('loadedmetadata', () => { native.started = true; this.els.status.textContent = 'Playing: ' + (video.title || ''); resolve(true); }, { once: true });
+                // A browser that cannot make anything of the stream does not always say so.
+                const deadline = setTimeout(() => { if (this._native === native) { resolve(false); this._stopNative(); } }, JSTubeApp.OPEN_TIMEOUT_MS);
+                el.addEventListener('loadedmetadata', () => { clearTimeout(deadline); native.started = true; this.els.status.textContent = 'Playing: ' + (video.title || ''); resolve(true); }, { once: true });
                 el.addEventListener('error', () => {
                     if (this._native !== native) return resolve(true);
                     if (native.started) this._fallbackMidPlay(video, seq);
-                    else { this._stopNative(); resolve(false); }
+                    else { resolve(false); this._stopNative(); }
                 });
                 el.src = src;
                 play();
@@ -232,21 +254,48 @@ class JSTubeApp extends BaseApp {
         return false;
     }
 
-    // The built-in player died after it had started (expired addresses, a network blip): hand over to the embed.
+    // The quality to start with is picked for a connection of this speed; adaptive streaming takes over from
+    // there. Guessing high on a slow connection means waiting for a large first piece, so ask what is known.
+    _bandwidthGuess() {
+        const reported = navigator.connection && navigator.connection.downlink * 1000000;   // Chromium only, in Mbit/s
+        return this._bandwidth || Math.min(reported || Infinity, JSTubeApp.BANDWIDTH_720P);
+    }
+
+    // The video stopped coming, without a word why. When this server does not answer either, the connection is
+    // down and the YouTube player could not load: wait. When it does, the connection may just have come back, so
+    // there is one more try. If that brings nothing, it is YouTube that does not answer this server.
+    async _ranDry(native, video, seq) {
+        const reachable = await fetchJson('/api/tube/player', { timeoutMs: JSTubeApp.PROBE_TIMEOUT_MS }).then(() => true, () => false);
+        if (this._native !== native) return;
+        clearTimeout(native.waiting);
+        if (reachable && native.lastTry) { this._fallbackMidPlay(video, seq); return; }
+        native.lastTry = reachable;
+        if (reachable) {
+            native.waiting = setTimeout(() => this._fallbackMidPlay(video, seq), JSTubeApp.LAST_TRY_MS);
+            native.hls.startLoad();
+        } else {
+            this.els.status.textContent = 'Connection lost — waiting…';
+            native.waiting = setTimeout(() => native.hls.startLoad(), JSTubeApp.RETRY_MS);
+        }
+    }
+
+    // The built-in player died after it had started (expired addresses, a network blip): hand over to the
+    // embed, at the same place.
     _fallbackMidPlay(video, seq) {
         if (seq !== this._playSeq) return;
         log.warn('JSTUBE', 'Switching to the YouTube player');
+        const position = this._native ? this._native.el.currentTime : 0;
         this._stopNative();
-        this._playEmbed(video);
+        this._playEmbed(video, position);
         this.desktop.showToast('Switched to the YouTube player');
     }
 
-    _playEmbed(video) {
+    _playEmbed(video, position = 0) {
         this._stopNative();
         if (this._iframe) this._iframe.remove();
         this._iframe = document.createElement('iframe');
         // playsinline keeps iPhones inside the JS OS window instead of the system fullscreen player.
-        this._iframe.src = 'https://www.youtube.com/embed/' + encodeURIComponent(video.videoId) + '?autoplay=1&rel=0&playsinline=1';
+        this._iframe.src = 'https://www.youtube.com/embed/' + encodeURIComponent(video.videoId) + '?autoplay=1&rel=0&playsinline=1' + (position >= 1 ? '&start=' + Math.floor(position) : '');
         this._iframe.title = video.title || 'Video';
         this._iframe.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
         this._iframe.allowFullscreen = true;
@@ -271,8 +320,12 @@ class JSTubeApp extends BaseApp {
         const native = this._native;
         if (!native) return;
         this._native = null;
+        clearTimeout(native.waiting);
         if (native.settle) native.settle(true);   // a start still in flight is over; nothing to fall back to
-        if (native.hls) { try { native.hls.destroy(); } catch { /* already gone */ } }
+        if (native.hls) {
+            if (native.started && native.hls.bandwidthEstimate > 0) this._bandwidth = native.hls.bandwidthEstimate;
+            try { native.hls.destroy(); } catch { /* already gone */ }
+        }
         try {
             native.el.pause();
             native.el.removeAttribute('src');
@@ -283,6 +336,7 @@ class JSTubeApp extends BaseApp {
 
     _stopPlayback() {
         this._playSeq += 1;
+        if (this._opening) { this._opening.abort(); this._opening = null; }
         this._stopNative();
         if (this._iframe) { this._iframe.remove(); this._iframe = null; }
         this._current = null;
@@ -308,3 +362,12 @@ class JSTubeApp extends BaseApp {
     }
 }
 JSTubeApp.VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+JSTubeApp.SEARCH_TIMEOUT_MS = 30000;
+JSTubeApp.MODE_TIMEOUT_MS = 10000;
+JSTubeApp.OPEN_TIMEOUT_MS = 45000;        // the server looks the video up, which takes a few seconds, more when it is busy
+JSTubeApp.LIBRARY_TIMEOUT_MS = 60000;
+JSTubeApp.RETRY_MS = 3000;                // between tries to go on loading while the connection is down
+JSTubeApp.MAX_TIMEOUTS = 3;               // pieces in a row that did not begin to arrive, for which hls.js waits ten seconds each
+JSTubeApp.PROBE_TIMEOUT_MS = 5000;
+JSTubeApp.LAST_TRY_MS = 15000;
+JSTubeApp.BANDWIDTH_720P = 1500000;       // enough for hls.js to start at 720p

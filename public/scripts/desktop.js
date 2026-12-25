@@ -5,7 +5,7 @@
 
 'use strict';
 
-const JSOS_VERSION = '4.1.0';
+const JSOS_VERSION = '4.2.0';
 
 const HELP_TEXT = {
     'help-chat': {
@@ -53,6 +53,7 @@ class Desktop {
         this._bindSplash();
         this._bindDialogLinks();
         this._setupPWA();
+        this._followUpdates();
         this._bindHistory();
         window.addEventListener('resize', () => { if (this.activeApp) this.activeApp.onLayoutChange(); });
     }
@@ -70,7 +71,7 @@ class Desktop {
         const cfg = window.JSOS_CONFIG;
         if (!cfg) return;
         if (cfg.os) document.title = cfg.os;
-        for (const el of document.querySelectorAll('[data-name]')) {
+        for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-name]'))) {
             const value = cfg[el.dataset.name];
             if (value) el.textContent = (el.dataset.namePrefix || '') + value;
         }
@@ -98,7 +99,7 @@ class Desktop {
             else { app.running = true; app.onLaunch(); }
             this._updateExplorerStatus();
             if (this._historyDepth === 0) {
-                try { history.pushState({ jsos: name }, ''); this._historyDepth = 1; } catch { /* sandboxed page */ }
+                try { history.pushState(null, ''); this._historyDepth = 1; } catch { /* sandboxed page */ }
             }
         } finally { this._busy = false; }
     }
@@ -176,7 +177,7 @@ class Desktop {
     /** Closes every running app and returns to the splash screen. */
     async logOff() {
         if (this._busy) return;
-        const ok = await this.showConfirmDialog('Log off ' + appName('os', 'JS OS') + '? Any running apps will be closed.', { okLabel: 'Log off' });
+        const ok = await this.showConfirmDialog('Log off ' + appName('os', 'JS OS') + '? Any running apps will be closed.', 'Log off');
         if (!ok) return;
         this._busy = true;
         try {
@@ -227,10 +228,10 @@ class Desktop {
     // Help / About links in the app top bars
     _bindDialogLinks() {
         document.addEventListener('click', (e) => {
-            const link = e.target.closest('a[data-dialog]');
+            const link = /** @type {HTMLElement} */ (e.target).closest('a[data-dialog]');
             if (!link) return;
             e.preventDefault();
-            const entry = HELP_TEXT[link.dataset.dialog];
+            const entry = HELP_TEXT[link.getAttribute('data-dialog')];
             if (entry) this.showInfoDialog(entry.title, entry.html);
         });
     }
@@ -243,16 +244,16 @@ class Desktop {
         this._toastTimer = setTimeout(() => this.toastEl.classList.remove('show'), 2000);
     }
 
-    showErrorDialog(message, title) {
+    showErrorDialog(message) {
         log.warn('DESKTOP', 'Error dialog:', message);
-        return this._dialog({ title: title || appName('os', 'JS OS') + ' - Error', message, icon: '⚠', buttons: [{ label: 'OK', value: true }] });
+        return this._dialog({ title: appName('os', 'JS OS') + ' - Error', message, icon: '⚠', buttons: [{ label: 'OK', value: true }] });
     }
 
-    showConfirmDialog(message, options = {}) {
+    showConfirmDialog(message, okLabel) {
         return this._dialog({
-            title: options.title || appName('os', 'JS OS'),
+            title: appName('os', 'JS OS'),
             message, icon: '❓', kind: 'info',
-            buttons: [{ label: options.okLabel || 'OK', value: true }, { label: options.cancelLabel || 'Cancel', value: false, secondary: true }],
+            buttons: [{ label: okLabel, value: true }, { label: 'Cancel', value: false, secondary: true }],
         });
     }
 
@@ -261,9 +262,10 @@ class Desktop {
         return this._dialog({ title, html, icon: 'ℹ', kind: 'info', buttons: [{ label: 'OK', value: true }] });
     }
 
+    /** @param {{ title: string, message?: string, html?: string, icon: string, kind?: string, buttons: { label: string, value: boolean, secondary?: boolean }[] }} options */
     _dialog({ title, message, html, icon, kind, buttons }) {
         // The same dialog twice in a row (two failed attempts, two error frames) shows once.
-        const key = title + ' ' + (html || message);
+        const key = title + '\n' + (html || message);
         if (this._openDialogs.has(key)) return this._openDialogs.get(key);
         const promise = new Promise((resolve) => {
             this.sound.play('window');
@@ -325,10 +327,10 @@ class Desktop {
             dialog.append(titlebar, body, actions);
             overlay.appendChild(dialog);
             overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(cancelValue); });
-            const previous = document.activeElement;
+            const previous = /** @type {HTMLElement} */ (document.activeElement);
             document.body.appendChild(overlay);
             document.addEventListener('keydown', onKey, true);
-            actions.firstChild.focus({ preventScroll: true });
+            actions.querySelector('button').focus({ preventScroll: true });
         });
         this._openDialogs.set(key, promise);
         return promise;
@@ -337,17 +339,49 @@ class Desktop {
     showLightbox(src) {
         const overlay = document.createElement('div');
         overlay.className = 'lightbox';
+        overlay.tabIndex = -1;
         overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
         overlay.setAttribute('aria-label', 'Image');
         const img = document.createElement('img');
         img.src = src;
         img.alt = '';
         overlay.appendChild(img);
-        const close = () => { document.removeEventListener('keydown', onKey, true); overlay.remove(); };
-        const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+        const previous = /** @type {HTMLElement} */ (document.activeElement);
+        const close = () => {
+            document.removeEventListener('keydown', onKey, true);
+            overlay.remove();
+            if (previous && previous.focus) previous.focus({ preventScroll: true });
+        };
+        const onKey = (e) => {
+            if (!['Escape', 'Enter', ' ', 'Tab'].includes(e.key)) return;
+            e.preventDefault();   // there is nothing in here to tab to, and the page behind is not operable
+            if (e.key !== 'Tab') close();
+        };
         overlay.addEventListener('click', close);
         document.addEventListener('keydown', onKey, true);
         document.body.appendChild(overlay);
+        overlay.focus({ preventScroll: true });
+    }
+
+    // ─── Updates ───
+    // The service worker starts JS OS from its cache and looks for a newer version behind it. When it has
+    // one ready while the splash screen is still up, starting over costs the visitor nothing. Later than
+    // that the new version waits for the next start; nobody is thrown out of a chat or a call for it.
+    _followUpdates() {
+        if (!('serviceWorker' in navigator)) return;
+        navigator.serviceWorker.addEventListener('message', (event) => {
+            if (!event.data || event.data.type !== 'shell-updated') return;
+            const atSplash = !this._booting && !this.splashEl.classList.contains('hidden');
+            log.info('DESKTOP', 'A new version is ready', atSplash ? '' : '(used from the next start)');
+            if (!atSplash) return;
+            // Once per visit: servers that disagree about the version must not keep a page reloading.
+            try {
+                if (sessionStorage.getItem('jsos_updated')) return;
+                sessionStorage.setItem('jsos_updated', '1');
+            } catch { return; }
+            location.reload();
+        });
     }
 
     // ─── PWA install ───

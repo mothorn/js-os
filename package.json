@@ -1,6 +1,6 @@
 {
   "name": "js-os",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "Retro Windows 2000-style web OS with chat, AI (Gemini), a built-in video player, and voice calls",
   "main": "server.js",
   "type": "commonjs",

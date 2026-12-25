@@ -2,7 +2,7 @@
    JS OS stylesheet
    1. Tokens & reset      6. JS Chat
    2. Splash & background 7. JS AI
-   3. Window chrome       8. JSTube
+   3. Window chrome       8. JS Tube
    4. Explorer            9. JS Call
    5. Shared app pieces   10. Phones & tablets · 11. Motion
    ═══════════════════════════════════════════════════════════ */
@@ -114,7 +114,7 @@ button { font-family: inherit; }
     max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px);
 }
 .window.maximized {
-    position: fixed; inset: 0; width: 100% !important; height: 100%;
+    position: fixed; inset: 0; width: 100%; height: 100%;
     max-width: none; max-height: none;
     border-radius: 0; border-width: 0; box-shadow: none;
 }
@@ -122,7 +122,7 @@ button { font-family: inherit; }
 .app-view { display: flex; flex-direction: column; min-height: 0; }
 .grow-area { min-height: 0; }
 .window.maximized .app-view { flex: 1 1 auto; }
-.window.maximized .grow-area { flex: 1 1 auto; height: auto !important; min-height: 0 !important; max-height: none !important; }
+.window.maximized .grow-area { flex: 1 1 auto; height: auto; min-height: 0; }
 .window.maximized .ai-lobby, .window.maximized .ai-chat { height: auto; }
 
 .titlebar {
@@ -145,6 +145,7 @@ button { font-family: inherit; }
 .window-btn:hover:not(:disabled) { transform: scale(1.15); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); }
 .window-btn:active:not(:disabled) { transform: scale(0.95); border-style: inset; }
 .window-btn:disabled { opacity: 0.45; cursor: default; }
+.window-btn:focus-visible { outline-color: var(--ink); }   /* yellow would vanish on the title bar */
 
 /* Windows 2000-style: clean, no bounce, gentle ease */
 .window.opening { animation: window-open 0.35s ease-out forwards; }
@@ -208,6 +209,7 @@ button { font-family: inherit; }
     border: 2px solid transparent; transition: all 0.2s ease; user-select: none; width: 90px;
 }
 .file-icon:hover, .file-icon:focus-visible { background: var(--yellow-tint); border-color: rgba(247, 223, 30, 0.3); outline: none; }
+.file-icon:focus-visible { border-color: var(--yellow); }
 .file-icon:active { transform: scale(0.95); }
 .file-icon-img {
     width: 48px; height: 48px; margin: 0 auto 6px; border-radius: 8px;
@@ -298,7 +300,6 @@ button { font-family: inherit; }
     transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 .input-area input[type="text"]:focus { outline: none; box-shadow: 0 0 8px var(--yellow-glow); border-color: var(--yellow); }
-.input-area input:disabled { opacity: 0.6; }
 .send-btn {
     background: linear-gradient(180deg, var(--yellow), var(--yellow-dark)); border: 2px outset var(--yellow-pale);
     font-family: var(--font); font-size: 14px; padding: 8px 20px; cursor: pointer;
@@ -331,7 +332,6 @@ button { font-family: inherit; }
     background: var(--green); margin-right: 6px; vertical-align: middle;
 }
 .chat-statusbar .status-indicator.warn { background: var(--yellow); }
-.chat-statusbar .status-indicator.off { background: var(--red); }
 .chat-statusbar .status-right { color: var(--text-dim); white-space: nowrap; }
 
 /* Dialogs (errors, confirmations, help) */
@@ -407,6 +407,9 @@ button { font-family: inherit; }
     margin: 4px 0; transition: opacity 0.2s ease;
 }
 .messages .chat-image:hover { opacity: 0.85; }
+/* Not confirmed by the room yet. Only shows when that takes a while. */
+.messages .unsent-messages > * { animation: unsent 0s linear 0.4s both; }
+@keyframes unsent { from { opacity: 1; } to { opacity: 0.55; } }
 
 .user-panel {
     width: 140px; background: var(--bg-mid); flex-shrink: 0;
@@ -579,7 +582,7 @@ button { font-family: inherit; }
 }
 .ai-stop-btn:hover { transform: scale(1.02); }
 
-/* ─── 8. JSTube ─── */
+/* ─── 8. JS Tube ─── */
 .jstube-app { width: 750px; }
 .jstube-search-form { display: flex; align-items: center; gap: 8px; width: 100%; }
 .jstube-search-input {
@@ -596,7 +599,7 @@ button { font-family: inherit; }
     background: none; border: none; border-bottom: 1px solid var(--bg-mid); color: inherit;
     cursor: pointer; transition: background 0.15s ease;
 }
-.jstube-card:focus-visible { background: rgba(247, 223, 30, 0.05); outline: none; }
+.jstube-card:focus-visible { background: rgba(247, 223, 30, 0.05); outline: 2px solid var(--yellow); outline-offset: -2px; }
 .jstube-card:active { transform: scale(0.99); }
 .jstube-thumb { width: 168px; height: 94px; border-radius: 4px; background: var(--bg-mid); flex-shrink: 0; object-fit: cover; }
 .jstube-card-info { flex: 1; min-width: 0; }
@@ -659,12 +662,12 @@ button { font-family: inherit; }
 @media (max-width: 768px) {
     #desktop { align-items: stretch; justify-content: stretch; }
     .window {
-        position: fixed; inset: 0; width: 100% !important; height: 100%;
+        position: fixed; inset: 0; width: 100%; height: 100%;
         max-width: none; max-height: none; border-radius: 0; border-width: 0; box-shadow: none;
         padding-bottom: env(safe-area-inset-bottom);
     }
     .window .app-view { flex: 1 1 auto; }
-    .window .grow-area { flex: 1 1 auto; height: auto !important; max-height: none !important; }
+    .window .grow-area { flex: 1 1 auto; height: auto; }
     .titlebar { padding: calc(8px + env(safe-area-inset-top)) 10px 8px; border-radius: 0; }
     .window-btn { width: 32px; height: 32px; font-size: 15px; margin-left: 4px; }
     .btn-maximize { display: none; }
@@ -698,6 +701,12 @@ button { font-family: inherit; }
     .bg-pattern { animation: none; }
 }
 
+/* A phone held sideways, or any low browser window: what is in the middle gives way, so the buttons stay in reach */
+@media (max-height: 540px) {
+    .explorer-body, .call-body { height: 300px; min-height: 0; }
+    .window:not(.maximized) .jstube-player-container iframe, .window:not(.maximized) .jstube-player-container video { max-height: calc(100dvh - 170px); }
+}
+
 /* Pointer-only feedback: on touch screens :hover sticks to the last tapped element */
 @media (hover: hover) {
     .ai-conv-item:hover { background: rgba(247, 223, 30, 0.06); border-color: rgba(247, 223, 30, 0.2); transform: translateX(4px); }
@@ -715,4 +724,5 @@ button { font-family: inherit; }
     *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
     .bg-pattern { animation: none; }
     .ai-dots i { animation: none; opacity: 0.7; }
+    .messages .unsent-messages > * { animation-delay: 0.4s !important; }   /* a state that lasts, not a movement */
 }

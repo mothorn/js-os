@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-//  JS OS — core: logger, helpers, sounds, notifications, window manager, BaseApp
+//  JS OS — core: logger, helpers, sounds, EndOfLog, notifications, window manager, BaseApp
 //  Load order: config.js → core.js → clients.js → apps/*.js → desktop.js
 // ═══════════════════════════════════════════════════════════
 
@@ -37,14 +37,12 @@ Logger.COLORS = {
 const log = new Logger(Logger.LEVELS.INFO);
 
 // ─── Helpers ───
+/** @returns {any} the element with this id; whoever asks knows which kind it is */
 const $ = (id) => document.getElementById(id);
 const appName = (key, fallback) => (window.JSOS_CONFIG && window.JSOS_CONFIG[key]) || fallback;
 const isPhoneLayout = () => window.matchMedia('(max-width: 768px)').matches;
-const isTouchDevice = () => window.matchMedia('(hover: none) and (pointer: coarse)').matches;
 const USERNAME_RE = /^[a-zA-Z0-9_ -]{1,20}$/;
-const ROOM_CODE_RE = /^[A-Z2-9]{6}$/;
-const USERNAME_HINT = 'Username must be 1-20 characters: letters, numbers, spaces, _ or -';
-const ROOM_CODE_HINT = 'Room codes are 6 characters: letters A-Z (no I or O) and digits 2-9';
+const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -67,6 +65,18 @@ async function copyText(text) {
         area.remove();
         return ok;
     } catch { return false; }
+}
+
+/** What the lobby of a chat or a call says: { name, code }, or null after telling the visitor what is wrong with it. */
+function readLobby(els, needCode) {
+    const refuse = (input, reason) => { els.error.textContent = reason; input.focus(); return null; };
+    const name = els.username.value.trim();
+    if (!name) return refuse(els.username, 'Enter a username first');
+    if (!USERNAME_RE.test(name)) return refuse(els.username, 'Username must be 1-20 characters: letters, numbers, spaces, _ or -');
+    const code = els.code.value.trim().toUpperCase();
+    if (needCode && !ROOM_CODE_RE.test(code)) return refuse(els.code, 'Room codes are 6 characters: letters A-Z (no I or O) and digits 2-9');
+    els.error.textContent = '';
+    return { name, code };
 }
 
 function formatTime(timestamp) {
@@ -106,6 +116,44 @@ class SoundManager {
     }
 }
 
+// ─── EndOfLog: keeps a log at its end for as long as the reader is there ───
+// Also when it changes size or comes back after being hidden (a minimised window, a turned phone, the
+// keyboard), because scrolling something hidden has no effect.
+class EndOfLog {
+    constructor(el) {
+        this._el = el;
+        this._stays = true;      // the reader went to the end, or never left it
+        this._size = '';         // the size of the log when it last changed
+        this._top = 0;           // where the log is scrolled to...
+        this._moved = -1;        // ...and where a change of its size has moved it
+        const size = () => el.clientWidth + 'x' + el.clientHeight;
+        el.addEventListener('scroll', () => {
+            // A change of size moves the log too, which is not the reader's doing. The browser may say so before or after the observer below has seen it.
+            if (size() !== this._size || el.scrollTop === this._moved) return;
+            this._moved = -1;
+            this._top = el.scrollTop;
+            this._stays = this._atEnd();
+        }, { passive: true });
+        new ResizeObserver(() => {
+            this._size = size();
+            if (this._stays) this.scroll();
+            else if (el.scrollTop !== this._top) this._moved = this._top = el.scrollTop;
+        }).observe(el);
+    }
+
+    _atEnd() { return this._el.scrollHeight - this._el.scrollTop - this._el.clientHeight < 80; }
+
+    /** Whether the log should move along with what is about to be added: also when its end has only come into view because the window has grown. */
+    get following() { return this._stays || (this._el.clientHeight > 0 && this._atEnd()); }
+
+    scroll() {
+        this._stays = true;
+        this._moved = -1;
+        this._el.scrollTop = this._el.scrollHeight;
+        this._top = this._el.scrollTop;
+    }
+}
+
 // ─── NotificationManager ───
 class NotificationManager {
     constructor() {
@@ -114,12 +162,19 @@ class NotificationManager {
         this.pageVisible = document.visibilityState === 'visible';
         document.addEventListener('visibilitychange', () => { this.pageVisible = document.visibilityState === 'visible'; });
         if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('/sw.js')
-                .then(() => log.info('NOTIFY', 'Service worker registered'))
-                .catch((err) => log.warn('NOTIFY', 'Service worker not registered:', err.message));
+            // After the page has loaded: installing fetches the same files again, and on a slow link that
+            // would compete with the page itself.
+            if (document.readyState === 'complete') this._registerWorker();
+            else window.addEventListener('load', () => this._registerWorker(), { once: true });
             // Only an active worker can show notifications; `ready` resolves once there is one.
             navigator.serviceWorker.ready.then((reg) => { this.registration = reg; }).catch(() => {});
         }
+    }
+
+    _registerWorker() {
+        navigator.serviceWorker.register('/sw.js')
+            .then(() => log.info('NOTIFY', 'Service worker registered'))
+            .catch((err) => log.warn('NOTIFY', 'Service worker not registered:', err.message));
     }
 
     /** Call from a click or key handler: browsers only honour the request inside a user gesture. */
@@ -163,11 +218,6 @@ class WindowManager {
         return el;
     }
 
-    isOpen(id) {
-        const el = this.windows.get(id);
-        return Boolean(el) && !el.hidden;
-    }
-
     open(id) {
         const el = this._el(id);
         if (!el) return;
@@ -190,7 +240,10 @@ class WindowManager {
         });
     }
 
-    /** Resolves when the element's own animation ends, or after a fallback delay (reduced motion, no animation). */
+    /**
+     * Resolves when the element's own animation ends, or after a fallback delay (reduced motion, no animation).
+     * @returns {Promise<void>}
+     */
     afterAnimation(el, fallbackMs) {
         return new Promise((resolve) => {
             let done = false;

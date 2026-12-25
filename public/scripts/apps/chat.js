@@ -8,6 +8,14 @@ class JSChatApp extends BaseApp {
         this.client = new ChatClient(desktop.sound, desktop.notifications);
         this._pendingImage = null;
         this._attachToken = 0;   // invalidates an image still being compressed when the room changes
+        this._lossShown = false; // the log says the connection was lost
+        this._slots = new Map(); // message timestamp → where its picture goes once it has been fetched
+        // Messages the room does not have yet, always below the ones it has. Hidden from screen readers,
+        // which would otherwise read each message out twice.
+        this._outboxEl = document.createElement('div');   // its children: one element per message, data-id set
+        this._outboxEl.className = 'unsent-messages';
+        this._outboxEl.setAttribute('aria-hidden', 'true');
+        this._delivered = new Map(); // message id → element that has just left the outbox
         this.els = {
             lobby: $('lobby'), chatView: $('chat-view'), form: $('chat-form'), messages: $('messages'), input: $('message'),
             username: $('lobby-username'), code: $('lobby-code'), error: $('lobby-error'),
@@ -18,6 +26,7 @@ class JSChatApp extends BaseApp {
             imagePreview: $('image-preview'), imagePreviewImg: $('image-preview-img'), imagePreviewRemove: $('image-preview-remove'),
             attachBtn: $('attach-btn'), fileInput: $('image-file'),
         };
+        this._end = new EndOfLog(this.els.messages);
         this._bindClient();
         this._bindUI();
     }
@@ -28,7 +37,7 @@ class JSChatApp extends BaseApp {
     }
 
     onRestore() {
-        (this.client.inRoom ? this.els.input : this.els.username).focus({ preventScroll: true });
+        (this.client.active ? this.els.input : this.els.username).focus({ preventScroll: true });
     }
 
     onClose() {
@@ -41,7 +50,7 @@ class JSChatApp extends BaseApp {
     _showLobby() {
         this.els.chatView.hidden = true;
         this.els.lobby.hidden = false;
-        this.els.messages.innerHTML = '';
+        this._clearLog();
         this.els.userList.innerHTML = '';
         this.els.userCount.textContent = '';
         this.els.roomCode.textContent = '';
@@ -51,6 +60,15 @@ class JSChatApp extends BaseApp {
         this._clearImagePreview();
         this._setStatus('Connected', 'on');
         this._setBusy(false);
+    }
+
+    _clearLog() {
+        this.els.messages.replaceChildren(this._outboxEl);
+        this._outboxEl.replaceChildren();
+        this._delivered.clear();
+        this._slots.clear();
+        this._lossShown = false;
+        this._end.scroll();   // where somebody had read up to in one room means nothing in the next
     }
 
     _showRoom(code) {
@@ -71,29 +89,39 @@ class JSChatApp extends BaseApp {
     _setBusy(busy) {
         this.els.createBtn.disabled = busy;
         this.els.joinBtn.disabled = busy;
+        clearTimeout(this._busyTimer);
+        if (busy) this._busyTimer = setTimeout(() => { this.els.error.textContent = 'Connecting…'; }, 1500);   // say so only when it takes a while
+        else this.els.error.textContent = '';
     }
 
     // ─── Client events ───
     _bindClient() {
-        this.client.onJoined = ({ code, history, users, reconnected }) => {
+        this.client.onJoined = ({ code, history, users, returned }) => {
             this._setBusy(false);
-            if (reconnected) this.els.messages.innerHTML = '';
-            this._showRoom(code);
-            for (const item of history) {
-                if (item.type === 'message') this._addMessage(item.username, item.message, item.image, true);
-                else if (item.type === 'system') this._addSystemMessage(item.message);
-            }
-            if (reconnected) this._addSystemMessage('Reconnected to the room.');
+            if (!returned) this._showRoom(code);
+            for (const message of history) this._addMessage(message, !returned);
+            if (this._lossShown) this._addSystemMessage('Reconnected to the room.');
+            this._lossShown = false;
             this._renderUsers(users);
             this._setStatus('Connected', 'on');
         };
-        this.client.onMessage = (msg) => this._addMessage(msg.username, msg.message, msg.image, false);
+        this.client.onMessage = (message) => this._addMessage(message, false);
+        this.client.onImage = (ts, image) => {
+            const slot = this._slots.get(ts);
+            this._slots.delete(ts);
+            if (slot) this._fillPicture(slot, image);
+        };
+        this.client.onOutbox = (entries) => this._renderOutbox(entries);
         this.client.onSystem = (text) => this._addSystemMessage(text);
         this.client.onUsers = (users) => this._renderUsers(users);
-        this.client.onError = (message) => { this._setBusy(false); this.desktop.showErrorDialog(message); };
-        this.client.onReconnecting = (attempt, max) => {
-            this._setStatus('Reconnecting (' + attempt + '/' + max + ')…', 'warn');
-            if (attempt === 1) this._addSystemMessage('Connection lost — reconnecting…');
+        this.client.onError = (message) => { this._setBusy(false); this._delivered.clear(); this.desktop.showErrorDialog(message); };
+        this.client.onReconnecting = (attempt, max, offline) => {
+            this._setStatus(offline ? 'Offline — waiting for a connection…' : 'Reconnecting (' + attempt + '/' + max + ')…', 'warn');
+            // An interruption that is over in a second is not worth a line in the conversation.
+            if ((attempt > 1 || offline) && !this._lossShown) {
+                this._lossShown = true;
+                this._addSystemMessage('Connection lost — reconnecting…');
+            }
         };
         this.client.onDisconnect = (reason) => {
             const code = this.client.roomCode;
@@ -132,18 +160,8 @@ class JSChatApp extends BaseApp {
         document.addEventListener('paste', (e) => this._onPaste(e));
     }
 
-    _validLobby(needCode) {
-        const name = this.els.username.value.trim();
-        if (!name) { this.els.error.textContent = 'Enter a username first'; this.els.username.focus(); return null; }
-        if (!USERNAME_RE.test(name)) { this.els.error.textContent = USERNAME_HINT; this.els.username.focus(); return null; }
-        const code = this.els.code.value.trim().toUpperCase();
-        if (needCode && !ROOM_CODE_RE.test(code)) { this.els.error.textContent = ROOM_CODE_HINT; this.els.code.focus(); return null; }
-        this.els.error.textContent = '';
-        return { name, code };
-    }
-
     _createRoom() {
-        const values = this._validLobby(false);
+        const values = readLobby(this.els, false);
         if (!values) return;
         this.desktop.notifications.requestPermission();   // inside the click, as browsers require
         this._setBusy(true);
@@ -151,7 +169,7 @@ class JSChatApp extends BaseApp {
     }
 
     _joinRoom() {
-        const values = this._validLobby(true);
+        const values = readLobby(this.els, true);
         if (!values) return;
         this.desktop.notifications.requestPermission();
         this._setBusy(true);
@@ -166,7 +184,7 @@ class JSChatApp extends BaseApp {
             return;
         }
         if (!this.client.send(text, this._pendingImage)) {
-            this.desktop.showErrorDialog('Not connected to the room right now. Wait for the reconnect and try again.');
+            this.desktop.showErrorDialog('Too many messages are still waiting to be sent. They go out as soon as the connection is back.');
             return;
         }
         this.els.input.value = '';
@@ -188,7 +206,7 @@ class JSChatApp extends BaseApp {
 
     // ─── Images ───
     _onPaste(event) {
-        if (this.windowEl.hidden || !this.client.inRoom) return;
+        if (this.windowEl.hidden || !this.client.active) return;
         const items = event.clipboardData && event.clipboardData.items;
         if (!items) return;
         for (const item of items) {
@@ -207,7 +225,7 @@ class JSChatApp extends BaseApp {
         const token = this._attachToken;
         try {
             const dataUrl = await JSChatApp.compressImage(file);
-            if (token !== this._attachToken || !this.client.inRoom) return;   // the room changed meanwhile
+            if (token !== this._attachToken || !this.client.active) return;   // the room changed meanwhile
             this._pendingImage = dataUrl;
             this.els.imagePreviewImg.src = dataUrl;
             this.els.imagePreview.hidden = false;
@@ -267,43 +285,84 @@ class JSChatApp extends BaseApp {
     }
 
     // ─── Rendering ───
-    _isNearBottom() {
-        const el = this.els.messages;
-        return el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    _addMessage(message, fromHistory) {
+        const stick = fromHistory || this._end.following || message.username === this.client.username;
+        // One of our own is on screen already: it only moves up, so its picture does not blink.
+        const el = this._delivered.get(message.id) || this._messageEl(message, fromHistory);
+        this._delivered.delete(message.id);
+        this.els.messages.insertBefore(el, this._outboxEl);
+        if (stick) this._end.scroll();
     }
 
-    _scrollToBottom() { this.els.messages.scrollTop = this.els.messages.scrollHeight; }
-
-    _addMessage(username, text, image, fromHistory) {
-        const stick = fromHistory || this._isNearBottom() || username === this.client.username;
+    _messageEl({ username, message, image, imagePending, imageGone, ts }, fromHistory = false) {
         const container = document.createElement('div');
         const line = document.createElement('p');
         const who = document.createElement('span');
         who.className = 'msg-user';
         who.textContent = username + ':';
         line.appendChild(who);
-        line.appendChild(document.createTextNode(' ' + (text || '')));
+        line.appendChild(document.createTextNode(' ' + (message || '')));
         container.appendChild(line);
-        if (image) {
-            const img = document.createElement('img');
-            img.src = image;
-            img.className = 'chat-image';
-            img.alt = 'Image from ' + username;
-            img.addEventListener('load', () => { if (stick) this._scrollToBottom(); });
-            img.addEventListener('click', () => this.desktop.showLightbox(image));
-            container.appendChild(img);
+        if (image || imagePending || imageGone) {
+            const frame = document.createElement('div');
+            if (fromHistory) frame.setAttribute('aria-live', 'off');   // or a screen reader reads out a whole room's pictures as they load
+            const slot = document.createElement('p');
+            slot.className = 'system-msg';
+            slot.dataset.from = username;
+            frame.appendChild(slot);
+            container.appendChild(frame);
+            if (image || imageGone) this._fillPicture(slot, image);
+            else { slot.textContent = 'Loading picture…'; this._slots.set(ts, slot); }
         }
-        this.els.messages.appendChild(container);
-        if (stick) this._scrollToBottom();
+        return container;
+    }
+
+    // Swaps a message's placeholder for its picture. The picture is only put on the page once its size is
+    // known: a file of a few KB can unpack into gigabytes, and a hidden image is not unpacked.
+    _fillPicture(slot, image) {
+        if (!image) { slot.textContent = 'This picture is no longer available.'; return; }
+        const img = document.createElement('img');
+        img.className = 'chat-image';
+        img.alt = 'Image from ' + slot.dataset.from;
+        img.tabIndex = 0;
+        img.setAttribute('role', 'button');
+        img.addEventListener('click', () => this.desktop.showLightbox(image));
+        img.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.desktop.showLightbox(image); } });
+        img.addEventListener('error', () => { slot.textContent = 'This picture could not be shown.'; });
+        img.addEventListener('load', () => {
+            if (img.naturalWidth * img.naturalHeight > JSChatApp.MAX_PICTURE_PIXELS) { slot.textContent = 'This picture is too large to show.'; return; }
+            const stick = this._end.following;
+            slot.replaceWith(img);
+            if (stick) this._end.scroll();
+        });
+        img.src = image;
+    }
+
+    /** Shows what the room has not confirmed yet; a message that takes a while to get there looks faded. */
+    _renderOutbox(entries) {
+        const shown = new Map([...this._outboxEl.children].map((/** @type {any} */ el) => [el.dataset.id, el]));
+        let added = false;
+        for (const entry of entries) {   // new ones are always the last; the others stay where they are, or their fading would start over
+            if (shown.delete(entry.id)) continue;
+            const el = this._messageEl({ username: this.client.username, message: entry.text, image: entry.image, imagePending: false, imageGone: false, ts: 0 });
+            el.dataset.id = entry.id;
+            this._outboxEl.appendChild(el);
+            added = true;
+        }
+        for (const [id, el] of shown) {
+            this._delivered.set(id, el);
+            el.remove();
+        }
+        if (added) this._end.scroll();
     }
 
     _addSystemMessage(text) {
-        const stick = this._isNearBottom();
+        const stick = this._end.following;
         const line = document.createElement('p');
         line.className = 'system-msg';
         line.textContent = text;
-        this.els.messages.appendChild(line);
-        if (stick) this._scrollToBottom();
+        this.els.messages.insertBefore(line, this._outboxEl);
+        if (stick) this._end.scroll();
     }
 
     _renderUsers(users) {
@@ -322,5 +381,6 @@ class JSChatApp extends BaseApp {
 JSChatApp.MAX_MESSAGE_CHARS = 10000;       // same as the server
 JSChatApp.MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
 JSChatApp.MAX_IMAGE_DATA_CHARS = 700000;   // what the server accepts comfortably
+JSChatApp.MAX_PICTURE_PIXELS = 4096 * 4096; // anything JS Chat sends is far smaller
 JSChatApp.MAX_IMAGE_WIDTH = 800;
 JSChatApp.MAX_IMAGE_HEIGHT = 1200;

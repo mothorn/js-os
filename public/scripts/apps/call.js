@@ -16,7 +16,7 @@ class JSCallApp extends BaseApp {
             createBtn: $('btn-create-call'), joinBtn: $('btn-join-call'),
             codeDisplay: $('call-code-display'), userCount: $('call-user-count'), usersGrid: $('call-users-grid'),
             muteBtn: $('call-mute-btn'), muteLabel: $('mute-label'), leaveBtn: $('call-leave-btn'),
-            statusUsername: $('call-status-username'), statusRight: $('call-status-right'),
+            statusUsername: $('call-status-username'), statusRight: $('call-status-right'), statusIndicator: $('call-status-indicator'),
         };
         this._bindClient();
         this._bindUI();
@@ -57,7 +57,6 @@ class JSCallApp extends BaseApp {
         this.els.view.hidden = false;
         this.els.codeDisplay.textContent = code;
         this.els.statusUsername.textContent = this.client.username;
-        this.els.statusRight.textContent = 'In call';
         this.els.muteBtn.focus({ preventScroll: true });
     }
 
@@ -75,19 +74,31 @@ class JSCallApp extends BaseApp {
 
     // ─── Client events ───
     _bindClient() {
-        this.client.onJoined = (code) => { this._lastCode = code; this._setBusy(false); this._showCall(code); };
+        this.client.onConnecting = () => { this.els.error.textContent = 'Connecting…'; };
+        this.client.onJoined = (code, returned) => {
+            this._lastCode = code;
+            this._setBusy(false);
+            if (!returned) this._showCall(code);
+            this._renderStatus();
+        };
+        // The voices keep going meanwhile: only the line to the server is being replaced.
+        this.client.onReconnecting = (attempt, max, offline) => {
+            this.els.statusRight.textContent = offline ? 'Offline — waiting for a connection…' : 'Reconnecting (' + attempt + '/' + max + ')…';
+            this.els.statusIndicator.className = 'status-indicator warn';
+        };
         this.client.onUsers = (users) => { this._users = users; this._renderUsers(); };
+        this.client.onPeerState = () => this._renderUsers();
         this.client.onSpeaking = (id, speaking) => {
             if (id === 'self') this._selfSpeaking = speaking;
             else if (speaking) this._speaking.add(id);
             else this._speaking.delete(id);
             this._renderUsers();
         };
-        this.client.onPath = () => this._renderPath();
+        this.client.onPath = () => this._renderStatus();
         this.client.onError = (message) => { this._setBusy(false); this.desktop.showErrorDialog(message); };
         this.client.onDisconnect = (reason) => {
             this._showLobby();
-            if (this._lastCode) this.els.code.value = this._lastCode;   // the room survives a minute; make rejoining easy
+            if (this._lastCode) this.els.code.value = this._lastCode;   // the call outlives us for a while; make rejoining easy
             this.desktop.showErrorDialog(reason);
         };
     }
@@ -121,29 +132,21 @@ class JSCallApp extends BaseApp {
         this.els.codeDisplay.addEventListener('click', () => this._copyCode());
     }
 
-    _validLobby(needCode) {
-        const name = this.els.username.value.trim();
-        if (!name) { this.els.error.textContent = 'Enter a username first'; this.els.username.focus(); return null; }
-        if (!USERNAME_RE.test(name)) { this.els.error.textContent = USERNAME_HINT; this.els.username.focus(); return null; }
-        const code = this.els.code.value.trim().toUpperCase();
-        if (needCode && !ROOM_CODE_RE.test(code)) { this.els.error.textContent = ROOM_CODE_HINT; this.els.code.focus(); return null; }
-        this.els.error.textContent = '';
-        return { name, code };
-    }
-
     _createCall() {
         if (this.els.createBtn.disabled) return;   // a connect is already waiting for the microphone
-        const values = this._validLobby(false);
+        const values = readLobby(this.els, false);
         if (!values) return;
         this._setBusy(true);
+        this._lastCode = '';
         this.client.connect('create', values.name);
     }
 
     _joinCall() {
         if (this.els.joinBtn.disabled) return;
-        const values = this._validLobby(true);
+        const values = readLobby(this.els, true);
         if (!values) return;
         this._setBusy(true);
+        this._lastCode = '';
         this.client.connect('join', values.name, values.code);
     }
 
@@ -155,16 +158,18 @@ class JSCallApp extends BaseApp {
     }
 
     // ─── Rendering ───
-    _renderPath() {
-        if (!this.client.inCall) return;
+    _renderStatus() {
+        if (!this.client.inCall || this.client.recovering) return;
         const paths = [...this.client.paths.values()];
         this.els.statusRight.textContent = 'In call' + (paths.length ? (paths.includes('relay') ? ' · relayed' : ' · direct') : '');
+        this.els.statusIndicator.className = 'status-indicator';
     }
 
     _renderUsers() {
         this.els.usersGrid.innerHTML = '';
         for (const user of this._users) {
             const isSelf = user.peerId === this.client.peerId;
+            const line = isSelf ? 'connected' : this.client.peerState(user.peerId);
             const speaking = !user.muted && (isSelf ? this._selfSpeaking : this._speaking.has(user.peerId));
             const card = document.createElement('div');
             card.className = 'call-user-card' + (user.muted ? ' muted' : '') + (speaking ? ' speaking' : '');
@@ -177,7 +182,7 @@ class JSCallApp extends BaseApp {
             name.title = user.username;
             const status = document.createElement('div');
             status.className = 'call-user-status' + (user.muted ? ' muted-status' : speaking ? ' speaking-status' : '');
-            status.textContent = user.muted ? 'Muted' : speaking ? 'Speaking' : 'In call';
+            status.textContent = line === 'connecting' ? 'Connecting…' : line === 'lost' ? 'Reconnecting…' : user.muted ? 'Muted' : speaking ? 'Speaking' : 'In call';
             card.append(avatar, name, status);
             this.els.usersGrid.appendChild(card);
         }

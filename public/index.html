@@ -47,7 +47,7 @@
             <div class="titlebar">
                 <span class="titlebar-title">My Applications</span>
                 <div class="titlebar-buttons">
-                    <button class="window-btn btn-minimize" data-action="minimize" title="Minimize" aria-label="Minimize" disabled>&ndash;</button>
+                    <button class="window-btn btn-minimize" title="Minimize" aria-label="Minimize" disabled>&ndash;</button>
                     <button class="window-btn btn-maximize" data-action="maximize" title="Maximize" aria-label="Maximize">&square;</button>
                     <button class="window-btn btn-close" data-action="close" title="Log off" aria-label="Log off">&times;</button>
                 </div>
@@ -81,7 +81,7 @@
                         <div class="file-icon-img app-glyph">
                             <svg viewBox="0 0 24 24" fill="none" stroke="#323330" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 8 16 12 10 16 10 8" fill="#323330"/></svg>
                         </div>
-                        <div class="file-icon-label" data-name="tube">JSTube</div>
+                        <div class="file-icon-label" data-name="tube">JS Tube</div>
                     </div>
                     <div class="file-icon" id="call-icon" role="button" tabindex="0">
                         <div class="file-icon-img app-glyph">
@@ -92,7 +92,7 @@
                 </div>
             </div>
             <div class="explorer-statusbar">
-                <span id="explorer-status-left">4 objects</span>
+                <span>4 objects</span>
                 <span class="explorer-status-right">
                     <button class="install-btn" id="install-btn" type="button" hidden>Install app</button>
                     <span id="explorer-status-right">Ready</span>
@@ -132,7 +132,7 @@
             </div>
 
             <!-- Chat view -->
-            <div class="chat-view app-view" id="chat-view" hidden>
+            <div class="app-view" id="chat-view" hidden>
                 <div class="room-info">
                     <span>Room: <button class="code-label" id="room-code-display" type="button" title="Click to copy"></button></span>
                     <span class="room-info-right">
@@ -163,7 +163,7 @@
                 </form>
                 <div class="chat-statusbar">
                     <span><span class="status-indicator" id="chat-status-indicator"></span>Logged in as <span class="status-user" id="status-username"></span></span>
-                    <span class="status-right" id="chat-status-right">Connected</span>
+                    <span class="status-right" id="chat-status-right" aria-live="polite">Connected</span>
                 </div>
             </div>
         </section>
@@ -171,7 +171,7 @@
         <!-- JS AI -->
         <section class="window ai-app" id="ai-window" aria-label="JS AI" hidden>
             <div class="titlebar">
-                <span class="titlebar-title" id="ai-title" data-name="ai" data-name-prefix="&#10024; ">&#10024; JS AI</span>
+                <span class="titlebar-title" data-name="ai" data-name-prefix="&#10024; ">&#10024; JS AI</span>
                 <div class="titlebar-buttons">
                     <button class="window-btn btn-minimize" data-action="minimize" title="Minimize" aria-label="Minimize">&ndash;</button>
                     <button class="window-btn btn-maximize" data-action="maximize" title="Maximize" aria-label="Maximize">&square;</button>
@@ -213,10 +213,10 @@
             </div>
         </section>
 
-        <!-- JSTube -->
-        <section class="window jstube-app" id="jstube-window" aria-label="JSTube" hidden>
+        <!-- JS Tube -->
+        <section class="window jstube-app" id="jstube-window" aria-label="JS Tube" hidden>
             <div class="titlebar">
-                <span class="titlebar-title" id="jstube-title" data-name="tube">JSTube</span>
+                <span class="titlebar-title" data-name="tube">JS Tube</span>
                 <div class="titlebar-buttons">
                     <button class="window-btn btn-minimize" data-action="minimize" title="Minimize" aria-label="Minimize">&ndash;</button>
                     <button class="window-btn btn-maximize" data-action="maximize" title="Maximize" aria-label="Maximize">&square;</button>
@@ -225,7 +225,7 @@
             </div>
             <div class="top-bar">
                 <form id="jstube-search-form" class="jstube-search-form" role="search">
-                    <span class="app-brand app-brand-small" data-name="tube">JSTube</span>
+                    <span class="app-brand app-brand-small" data-name="tube">JS Tube</span>
                     <input type="search" id="jstube-search" class="jstube-search-input" placeholder="Search videos..." autocomplete="off" enterkeyhint="search" aria-label="Search videos">
                     <button type="submit" class="send-btn send-btn-small">Search</button>
                 </form>
@@ -253,7 +253,7 @@
         <!-- JS Call -->
         <section class="window call-app" id="call-window" aria-label="JS Call" hidden>
             <div class="titlebar">
-                <span class="titlebar-title" id="call-title" data-name="call">JS Call</span>
+                <span class="titlebar-title" data-name="call">JS Call</span>
                 <div class="titlebar-buttons">
                     <button class="window-btn btn-minimize" data-action="minimize" title="Minimize" aria-label="Minimize">&ndash;</button>
                     <button class="window-btn btn-maximize" data-action="maximize" title="Maximize" aria-label="Maximize">&square;</button>
@@ -282,7 +282,7 @@
             </div>
 
             <!-- Call view -->
-            <div class="call-view app-view" id="call-view" hidden>
+            <div class="app-view" id="call-view" hidden>
                 <div class="room-info">
                     <span>Call: <button class="code-label" id="call-code-display" type="button" title="Click to copy"></button></span>
                     <span id="call-user-count"></span>
@@ -308,22 +308,22 @@
                     </button>
                 </div>
                 <div class="chat-statusbar">
-                    <span><span class="status-indicator"></span>Logged in as <span class="status-user" id="call-status-username"></span></span>
-                    <span class="status-right" id="call-status-right">In call</span>
+                    <span><span class="status-indicator" id="call-status-indicator"></span>Logged in as <span class="status-user" id="call-status-username"></span></span>
+                    <span class="status-right" id="call-status-right" aria-live="polite">In call</span>
                 </div>
             </div>
         </section>
 
     </div>
 
-    <script src="js/config.js"></script>
-    <script src="js/core.js"></script>
-    <script src="js/clients.js"></script>
-    <script src="js/apps/chat.js"></script>
-    <script src="js/apps/ai.js"></script>
-    <script src="js/apps/tube.js"></script>
-    <script src="js/apps/call.js"></script>
-    <script src="js/desktop.js"></script>
+    <script src="scripts/config.js"></script>
+    <script src="scripts/core.js"></script>
+    <script src="scripts/clients.js"></script>
+    <script src="scripts/apps/chat.js"></script>
+    <script src="scripts/apps/ai.js"></script>
+    <script src="scripts/apps/tube.js"></script>
+    <script src="scripts/apps/call.js"></script>
+    <script src="scripts/desktop.js"></script>
 </body>
 
 </html>
