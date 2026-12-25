@@ -56,6 +56,7 @@ function shutdown(signal) {
     if (shuttingDown) process.exit(1);
     shuttingDown = true;
     log('SERVER', `${signal} received — shutting down`);
+    tube.stop();
     // Drain the relay and release router mappings alongside; the backstop still bounds the whole shutdown.
     Promise.all([app.close(), ice.stop().catch(() => {})]).then(() => { log('SERVER', 'Shutdown complete'); process.exit(0); });
     setTimeout(() => process.exit(0), SHUTDOWN_LIMIT_MS).unref();
