@@ -1,6 +1,6 @@
 // ─── Loaded first: a way out when another part of the page does not arrive ───
-// It happens on a weak connection, and for a moment while a new version goes online. The desktop cannot start
-// without all of its scripts, and a click on the splash screen would do nothing.
+// On a weak connection that happens. The desktop cannot start without all of its scripts, and a click on the
+// splash screen would do nothing.
 
 'use strict';
 
