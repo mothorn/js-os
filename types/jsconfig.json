@@ -1,0 +1,15 @@
+{
+    "compilerOptions": {
+        "checkJs": true,
+        "noEmit": true,
+        "target": "es2020",
+        "lib": ["es2022", "dom"],
+        "types": [],
+        "strict": true,
+        "noImplicitAny": false,
+        "strictNullChecks": false,
+        "useUnknownInCatchVariables": false,
+        "skipLibCheck": true
+    },
+    "include": ["browser.d.ts", "../public/scripts/*.js", "../public/scripts/apps/*.js"]
+}

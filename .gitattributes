@@ -1,0 +1,2 @@
+# The same line endings everywhere: Windows checkouts would otherwise serve and test different files.
+* text=auto eol=lf

@@ -1,0 +1,16 @@
+{
+    "compilerOptions": {
+        "checkJs": true,
+        "noEmit": true,
+        "target": "es2024",
+        "lib": ["es2024"],
+        "module": "node20",
+        "types": ["node"],
+        "strict": true,
+        "noImplicitAny": false,
+        "useUnknownInCatchVariables": false,
+        "skipLibCheck": true,
+        "maxNodeModuleJsDepth": 0
+    },
+    "include": ["server.js", "lib/**/*.js"]
+}
