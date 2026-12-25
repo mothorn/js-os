@@ -52,7 +52,7 @@ module.exports = [
         rules: { ...rules, 'no-unused-vars': ['error', { ...rules['no-unused-vars'][1], varsIgnorePattern: `^(${shared[file].map((name) => name.replace('$', '\\$')).join('|')})$` }] },
     })),
     {
-        files: ['public/scripts/config.js'],
+        files: ['public/scripts/start.js', 'public/scripts/config.js'],
         languageOptions: { ecmaVersion: 2020, sourceType: 'script', globals: globals.browser },
         rules,
     },

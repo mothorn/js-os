@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════
 //  JS OS — core: logger, helpers, sounds, EndOfLog, notifications, window manager, BaseApp
-//  Load order: config.js → core.js → clients.js → apps/*.js → desktop.js
+//  Load order: start.js → config.js → core.js → clients.js → apps/*.js → desktop.js
 // ═══════════════════════════════════════════════════════════
 
 'use strict';

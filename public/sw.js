@@ -18,6 +18,7 @@ const SHELL_FILES = [
     '/manifest.json',
     '/favicon.ico',
     '/css/style.css',
+    '/scripts/start.js',
     '/scripts/config.js',
     '/scripts/core.js',
     '/scripts/clients.js',

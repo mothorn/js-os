@@ -86,6 +86,20 @@ test('on a phone held sideways the buttons stay in reach', async (t) => {
     await inReach('#call-leave-btn');
 });
 
+test('when a part of the page does not arrive, it says so and a click tries again', async (t) => {
+    const { page } = await visit(t, { enter: false });
+    const says = (text) => page.waitForFunction((expected) => document.querySelector('.splash-subtitle').textContent === expected, text);
+    for (const [file, input] of [['core.js', () => page.click('#splash')], ['apps/call.js', () => page.press('#splash', 'Enter')], ['desktop.js', () => page.click('#splash')]]) {
+        await page.route('**/scripts/' + file, (route) => route.abort(), { times: 1 });
+        await page.reload();
+        await says('Something did not load. Click to try again');
+        await input();
+        await says('Click anywhere to enter');
+    }
+    await page.click('#splash');
+    await page.waitForSelector('#explorer-window:not([hidden])');
+});
+
 test('names from config.js are shown on the page', async (t) => {
     const { page } = await visit(t, { enter: false });
     await page.route('**/scripts/config.js', (route) => route.fulfill({ contentType: 'text/javascript', body: "window.JSOS_CONFIG = { os: 'My <i>OS</i>', chat: 'Talk' };" }));
